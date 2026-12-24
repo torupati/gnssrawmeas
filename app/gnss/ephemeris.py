@@ -307,28 +307,24 @@ def read_rinex_nav(
         eph.omega = float(line[42:61].replace("D", "E"))
         eph.Omegadot = float(line[61:80].replace("D", "E"))
 
-        # Line 6
+        # Line 6 (broadcast orbit 5): IDOT, codes on L2, GPS week, L2 P flag
         i += 1
         line = lines[i]
         eph.idot = float(line[4:23].replace("D", "E"))
+        eph.week = int(float(line[42:61].replace("D", "E")))
 
-        # Line 7
+        # Line 7 (broadcast orbit 6): SV accuracy, SV health, TGD, IODC
         i += 1
         line = lines[i]
-        eph.week = int(float(line[23:42].replace("D", "E")))
+        tgd_str = line[42:61].strip()
+        if tgd_str:
+            eph.tgd = float(tgd_str.replace("D", "E"))
+        iodc_str = line[61:80].strip()
+        if iodc_str:
+            eph.iodc = float(iodc_str.replace("D", "E"))
 
-        # Line 8 (SV accuracy, SV health, TGD, IODC)
+        # Line 8 (broadcast orbit 7): transmission time, fit interval (unused)
         i += 1
-        if i < len(lines):
-            line = lines[i]
-            if len(line) > 61:
-                tgd_str = line[42:61].strip()
-                if tgd_str:
-                    eph.tgd = float(tgd_str.replace("D", "E"))
-            if len(line) > 80:
-                iodc_str = line[61:80].strip()
-                if iodc_str:
-                    eph.iodc = float(iodc_str.replace("D", "E"))
 
         # Add ephemeris to list (preserve constellation system code, e.g. G/J)
         sat_id = f"{system_code}{prn:02d}"

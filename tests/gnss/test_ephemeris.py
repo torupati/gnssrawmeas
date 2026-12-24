@@ -459,9 +459,9 @@ class TestReadRinexNav:
                 _line([0.0, 0.01, 0.0, 5153.6]),
                 _line([0.0, 0.0, 0.0, 0.0]),
                 _line([0.0, 0.0, 0.0, 0.0]),
-                _line([0.0, 0.0, 0.0, 0.0]),
-                _line([0.0, 2397.0, 0.0, 0.0]),
-                _line([0.0, 0.0, 0.0, 0.0]),
+                _line([0.0, 1.0, 2397.0, 0.0]),
+                _line([2.0, 0.0, -5.6e-9, 77.0]),
+                _line([0.0, 4.0, 0.0, 0.0]),
             ]
 
         nav_text = (
@@ -486,3 +486,20 @@ class TestReadRinexNav:
         assert "J01" in ephemeris_dict
         assert len(ephemeris_dict["G10"]) == 1
         assert len(ephemeris_dict["J01"]) == 1
+
+        g10 = ephemeris_dict["G10"][0]
+        assert g10.week == 2397
+        assert g10.tgd == pytest.approx(-5.6e-9)
+        assert g10.iodc == 77.0
+
+
+def test_read_real_nav_week_tgd_iodc():
+    """G10 in dataset/0840164k.nav: week 2422, TGD 2.328306436539e-9, IODC 103."""
+    nav = Path(__file__).parents[2] / "dataset" / "0840164k.nav"
+    if not nav.exists():
+        pytest.skip("dataset not available")
+    eph, _ = read_rinex_nav(str(nav))
+    g10 = eph["G10"][0]
+    assert g10.week == 2422
+    assert g10.tgd == pytest.approx(2.328306436539e-9)
+    assert g10.iodc == 103.0

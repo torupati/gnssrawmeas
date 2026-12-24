@@ -128,6 +128,9 @@ def collect_measurements(
             sat_pos,
             dtsv,
         )
+        # Broadcast clock refers to the L1/L2 iono-free combination; for
+        # single-frequency L1 apply the group delay: dts_L1 = dts - TGD.
+        dtsv -= nav.tgd
         measurements.append((sat_id, sat_pos, dtsv, sat_obs))
     return measurements
 
