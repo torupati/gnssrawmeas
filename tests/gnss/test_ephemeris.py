@@ -9,6 +9,7 @@ import pytest
 from app.gnss.ephemeris import (
     GPSEphemeris,
     compute_satellite_state,
+    group_delay_correction,
     read_rinex_nav,
 )
 
@@ -108,15 +109,15 @@ eph_ref = {
         "crs": 7.8125,
         "cic": 9.126961231232e-08,
         "cis": -8.009374141693e-08,
-        "tgd": 0.0,
-        "iodc": 333990.0,
+        "tgd": 2.328306436539e-09,
+        "iodc": 12.0,
         "iode": 12.0,
     },
     12: {
         "prn": 12,
         "toc": "2025-12-24T22:00:00",
         "toe": 338400.0,
-        "week": 0,
+        "week": 2398,
         "af0": -0.0006056660786271,
         "af1": -5.684341886081e-13,
         "af2": 0.0,
@@ -135,15 +136,15 @@ eph_ref = {
         "crs": 22.25,
         "cic": -1.676380634308e-08,
         "cis": 2.086162567139e-07,
-        "tgd": 0.0,
-        "iodc": 332670.0,
+        "tgd": -1.257285475731e-08,
+        "iodc": 62.0,
         "iode": 62.0,
     },
     23: {
         "prn": 23,
         "toc": "2025-12-24T22:00:00",
         "toe": 338400.0,
-        "week": 0,
+        "week": 2398,
         "af0": 0.000590275041759,
         "af1": 5.115907697473e-12,
         "af2": 0.0,
@@ -162,15 +163,15 @@ eph_ref = {
         "crs": 12.6875,
         "cic": 1.322478055954e-07,
         "cis": -9.872019290924e-08,
-        "tgd": 0.0,
-        "iodc": 331200.0,
+        "tgd": -8.381903171539e-09,
+        "iodc": 720.0,
         "iode": 208.0,
     },
     24: {
         "prn": 24,
         "toc": "2025-12-24T22:00:00",
         "toe": 338400.0,
-        "week": 0,
+        "week": 2398,
         "af0": -0.000189421698451,
         "af1": 1.443822839065e-11,
         "af2": 0.0,
@@ -189,15 +190,15 @@ eph_ref = {
         "crs": -31.75,
         "cic": -2.197921276093e-07,
         "cis": 2.253800630569e-07,
-        "tgd": 0.0,
-        "iodc": 331200.0,
+        "tgd": 2.328306436539e-09,
+        "iodc": 97.0,
         "iode": 97.0,
     },
     25: {
         "prn": 25,
         "toc": "2025-12-24T22:00:00",
         "toe": 338400.0,
-        "week": 0,
+        "week": 2398,
         "af0": 0.0004541384987533,
         "af1": -2.273736754432e-12,
         "af2": 0.0,
@@ -216,15 +217,15 @@ eph_ref = {
         "crs": 23.09375,
         "cic": 2.384185791016e-07,
         "cis": 1.229345798492e-07,
-        "tgd": 0.0,
-        "iodc": 337020.0,
+        "tgd": 5.587935447693e-09,
+        "iodc": 74.0,
         "iode": 74.0,
     },
     32: {
         "prn": 32,
         "toc": "2025-12-25T00:00:00",
         "toe": 345600.0,
-        "week": 0,
+        "week": 2398,
         "af0": -0.0001932098530233,
         "af1": 1.648459146963e-11,
         "af2": 0.0,
@@ -243,8 +244,8 @@ eph_ref = {
         "crs": -106.875,
         "cic": 5.774199962616e-08,
         "cis": -1.136213541031e-07,
-        "tgd": 0.0,
-        "iodc": 338400.0,
+        "tgd": 9.313225746155e-10,
+        "iodc": 24.0,
         "iode": 24.0,
     },
 }
@@ -264,9 +265,7 @@ def test_compute_satellite_state():
     for sat_id, pseudorange in obs_values.items():
         eph_dict = eph_ref[sat_id]
         eph = GPSEphemeris.from_dict(eph_dict)
-        pos, clk = compute_satellite_state(
-            nav=eph, recv_dt=obs_time, pseudorange_m=pseudorange
-        )
+        pos, clk = compute_satellite_state(nav=eph, recv_dt=obs_time, pseudorange_m=pseudorange)
         print(f"Satellite {sat_id}: Position = {pos}, Clock = {clk}")
         ref = satellite_position_ref[sat_id]
         ref_pos = ref["pos"]
@@ -277,12 +276,8 @@ def test_compute_satellite_state():
         print(f"diff pos={pos_diff} clk={clk_diff}")
         # Position threshold: 300m (realistic for broadcast ephemeris differences)
         # Clock threshold: 1 microsecond
-        assert clk_diff < 1e-6, (
-            f"Satellite {sat_id}: clock difference {clk_diff:.3e} s exceeds threshold"
-        )
-        assert pos_diff < 2.0, (
-            f"Satellite {sat_id}: position difference {pos_diff:.3f} m exceeds threshold pos={pos} pos_ref={ref_pos}"
-        )
+        assert clk_diff < 1e-6, f"Satellite {sat_id}: clock difference {clk_diff:.3e} s exceeds threshold"
+        assert pos_diff < 2.0, f"Satellite {sat_id}: position difference {pos_diff:.3f} m exceeds threshold pos={pos} pos_ref={ref_pos}"
 
 
 @pytest.fixture
@@ -459,9 +454,9 @@ class TestReadRinexNav:
                 _line([0.0, 0.01, 0.0, 5153.6]),
                 _line([0.0, 0.0, 0.0, 0.0]),
                 _line([0.0, 0.0, 0.0, 0.0]),
-                _line([0.0, 0.0, 0.0, 0.0]),
-                _line([0.0, 2397.0, 0.0, 0.0]),
-                _line([0.0, 0.0, 0.0, 0.0]),
+                _line([0.0, 1.0, 2397.0, 0.0]),
+                _line([2.0, 0.0, -5.6e-9, 77.0]),
+                _line([0.0, 4.0, 0.0, 0.0]),
             ]
 
         nav_text = (
@@ -486,3 +481,32 @@ class TestReadRinexNav:
         assert "J01" in ephemeris_dict
         assert len(ephemeris_dict["G10"]) == 1
         assert len(ephemeris_dict["J01"]) == 1
+
+        g10 = ephemeris_dict["G10"][0]
+        assert g10.week == 2397
+        assert g10.tgd == pytest.approx(-5.6e-9)
+        assert g10.iodc == 77.0
+
+
+def test_read_real_nav_week_tgd_iodc():
+    """G10 in dataset/0840164k.nav: week 2422, TGD 2.328306436539e-9, IODC 103."""
+    nav = Path(__file__).parents[2] / "dataset" / "0840164k.nav"
+    if not nav.exists():
+        pytest.skip("dataset not available")
+    eph, _ = read_rinex_nav(str(nav))
+    g10 = eph["G10"][0]
+    assert g10.week == 2422
+    assert g10.tgd == pytest.approx(2.328306436539e-9)
+    assert g10.iodc == 103.0
+
+
+def test_group_delay_correction_l1_l2():
+    """L1 uses TGD, L2 uses gamma*TGD with gamma=(f_L1/f_L2)^2 (~1.6469)."""
+    eph = GPSEphemeris()
+    eph.tgd = 2.328306436539e-09
+    assert group_delay_correction(eph, "L1") == eph.tgd
+    gamma = (1575.42 / 1227.60) ** 2
+    assert group_delay_correction(eph, "L2") == pytest.approx(gamma * eph.tgd, rel=1e-9)
+    assert gamma == pytest.approx(1.6469, abs=1e-4)
+    with pytest.raises(ValueError):
+        group_delay_correction(eph, "L5")

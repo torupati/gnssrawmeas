@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from app.gnss.constants import CLIGHT
+from app.gnss.constants import CLIGHT, L1_FREQ, L2_FREQ
 from app.gnss.coordinates import ecef_to_enu_matrix, ecef_to_llh
 from app.gnss.database import GnssDatabase
 from app.gnss.ephemeris import (
@@ -19,6 +19,7 @@ from app.gnss.ephemeris import (
     GPSEphemeris,
     compute_satellite_state,
     datetime_to_gps_week_seconds,
+    group_delay_correction,
     read_rinex_nav,
 )
 from app.gnss.ionosphere import KlobucharManager, KlobucharModel
@@ -55,6 +56,9 @@ def select_ephemeris(
     return min(messages, key=lambda msg: abs((sow - msg.toe + 302400) % 604800 - 302400))
 
 
+BAND_FREQ = {"L1": L1_FREQ, "L2": L2_FREQ}
+
+
 def apply_earth_rotation_correction(sat_pos: np.ndarray, travel_time: float) -> np.ndarray:
     """
     Apply Earth rotation correction to satellite position.
@@ -83,6 +87,7 @@ def collect_measurements(
     epoch: EpochObservations,
     nav_data: dict[str, list[GPSEphemeris]],
     sow: float,
+    band: str = "L1",
 ) -> list[tuple[str, np.ndarray, float, SatelliteObservation]]:
     """
     Collect valid GPS measurements for an epoch.
@@ -94,6 +99,8 @@ def collect_measurements(
         epoch: Observation data for a single epoch.
         nav_data: Broadcast ephemeris keyed by satellite ID.
         sow: GPS seconds of week for the epoch.
+        band: Signal whose pseudorange is used ("L1" or "L2"); the satellite
+            clock is corrected for the group delay of that band.
 
     Returns:
         List of (sat_id, sat_pos_ecef, clock_bias_s, sat_obs) tuples.
@@ -102,9 +109,9 @@ def collect_measurements(
     for sat_id, sat_obs in epoch.iter_satellites():
         if not (sat_id.startswith("G") or sat_id.startswith("J")):
             continue
-        if "L1" not in sat_obs.signals:
+        if band not in sat_obs.signals:
             continue
-        pr = sat_obs.signals["L1"].pseudorange
+        pr = sat_obs.signals[band].pseudorange
         if not np.isfinite(pr):
             continue
 
@@ -128,6 +135,9 @@ def collect_measurements(
             sat_pos,
             dtsv,
         )
+        # Broadcast clock refers to the L1/L2 iono-free combination; for a
+        # single-frequency observable apply the group delay (L1: TGD, L2: gamma*TGD).
+        dtsv -= group_delay_correction(nav, band)
         measurements.append((sat_id, sat_pos, dtsv, sat_obs))
     return measurements
 
@@ -139,6 +149,7 @@ def build_observation_matrix(
     epoch_dt: datetime,
     ionosphere_manager: KlobucharManager,
     elevation_mask_deg: float = 0.0,
+    band: str = "L1",
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Build the design matrix H and residual vector v for least-squares positioning.
@@ -172,9 +183,11 @@ def build_observation_matrix(
         ]
     )
     iono_model = ionosphere_manager.get_model_for_time(epoch_dt)
+    # Klobuchar delay is defined for L1; scale by (f_L1/f)^2 for other bands.
+    iono_scale = (L1_FREQ / BAND_FREQ[band]) ** 2
 
     for sat_id, sat_pos, dtsv, sat_obs in measurements:
-        pr = sat_obs.signals["L1"].pseudorange
+        pr = sat_obs.signals[band].pseudorange
         rho = np.linalg.norm(sat_pos - receiver_pos)
         if rho <= 0 or not np.isfinite(rho):
             continue
@@ -210,7 +223,7 @@ def build_observation_matrix(
             if elev > 0 and iono_model is not None:
                 iono_val = iono_model.calculate_delay(epoch_dt, receiver_llh_rad, az, elev)
                 if np.isfinite(iono_val):
-                    iono = iono_val
+                    iono = iono_val * iono_scale
                     logger.debug(
                         "  iono %s at %s: %.3f m az=%.1f elev=%.1f deg",
                         sat_id,
@@ -241,6 +254,7 @@ def single_point_positioning(
     ionosphere_manager: KlobucharManager,
     max_iterations: int = 8,
     elevation_mask_deg: float = 20.0,
+    band: str = "L1",
 ) -> list[SppSolution]:
     solutions: list[SppSolution] = []
     receiver_pos = np.zeros(3)
@@ -248,7 +262,7 @@ def single_point_positioning(
 
     for epoch in epochs:
         _, sow = datetime_to_gps_week_seconds(epoch.datetime)
-        measurements = collect_measurements(epoch, nav_data, sow)
+        measurements = collect_measurements(epoch, nav_data, sow, band)
 
         if len(measurements) < 4:
             solutions.append(
@@ -275,6 +289,7 @@ def single_point_positioning(
                 epoch.datetime,
                 ionosphere_manager,
                 elevation_mask_deg=mask,
+                band=band,
             )
 
             if H_mat.shape[0] < 4:
@@ -338,6 +353,13 @@ def main() -> int:
         help="RINEX navigation file for QZSS (optional; merged with GPS nav data)",
     )
 
+    parser.add_argument(
+        "--band",
+        choices=sorted(BAND_FREQ),
+        default="L1",
+        help="Signal whose pseudorange is used (group delay and iono scaling follow the band)",
+    )
+
     args = parser.parse_args()
     basicConfig(level=INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
@@ -387,7 +409,7 @@ def main() -> int:
         ionosphere_manager.get_model_for_time(epochs[0].datetime) if epochs else None,
     )
 
-    solutions = single_point_positioning(epochs, nav_data, ionosphere_manager=ionosphere_manager)
+    solutions = single_point_positioning(epochs, nav_data, ionosphere_manager=ionosphere_manager, band=args.band)
 
     for sol in solutions:
         lat, lon, h = sol.position_llh
@@ -407,7 +429,7 @@ def main() -> int:
 
         for epoch in epochs:
             _, sow = datetime_to_gps_week_seconds(epoch.datetime)
-            measurements = collect_measurements(epoch, nav_data, sow)
+            measurements = collect_measurements(epoch, nav_data, sow, args.band)
             sat_positions: dict[str, dict[str, float | datetime | int]] = {}
             for sat_id, sat_pos, dtsv, _sat_obs in measurements:
                 sat_positions[sat_id] = {
