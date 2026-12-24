@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
-from app.gnss.constants import CLIGHT
+from app.gnss.constants import CLIGHT, L1_FREQ, L2_FREQ
 
 # Physical constants
 GM_WGS84 = 3.986005e14  # WGS84 Earth's gravitational constant [m^3/s^2]
@@ -419,6 +419,34 @@ def broadcast_ecef_and_clock(
     dtsv = nav.af0 + nav.af1 * dt + nav.af2 * dt**2 + F_REL * nav.e * nav.sqrtA * np.sin(E)
 
     return np.array([x, y, z]), dtsv
+
+
+def group_delay_correction(nav: GPSEphemeris, band: str = "L1") -> float:
+    """
+    Satellite group delay [s] to subtract from the broadcast clock for a band.
+
+    The broadcast clock refers to the L1/L2 ionosphere-free combination
+    (IS-GPS-200 20.3.3.3.3.2)::
+
+        dts_L1 = dts - TGD
+        dts_L2 = dts - gamma * TGD,  gamma = (f_L1 / f_L2)^2
+
+    The correction cancels in the L1/L2 ionosphere-free combination, so it must
+    not be applied there. It is valid for the L1 C/A, L1 P and L2 P(Y) codes;
+    L2C additionally needs ISC_L2C, which LNAV RINEX nav does not carry.
+
+    Args:
+        nav: Broadcast ephemeris (provides ``tgd`` in seconds).
+        band: "L1" or "L2".
+
+    Returns:
+        Delay in seconds; subtract it from the satellite clock bias.
+    """
+    if band == "L1":
+        return nav.tgd
+    if band == "L2":
+        return (L1_FREQ / L2_FREQ) ** 2 * nav.tgd
+    raise ValueError(f"TGD correction is defined for L1 and L2 only, got {band!r}")
 
 
 def compute_satellite_state(

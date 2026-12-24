@@ -9,6 +9,7 @@ import pytest
 from app.gnss.ephemeris import (
     GPSEphemeris,
     compute_satellite_state,
+    group_delay_correction,
     read_rinex_nav,
 )
 
@@ -264,9 +265,7 @@ def test_compute_satellite_state():
     for sat_id, pseudorange in obs_values.items():
         eph_dict = eph_ref[sat_id]
         eph = GPSEphemeris.from_dict(eph_dict)
-        pos, clk = compute_satellite_state(
-            nav=eph, recv_dt=obs_time, pseudorange_m=pseudorange
-        )
+        pos, clk = compute_satellite_state(nav=eph, recv_dt=obs_time, pseudorange_m=pseudorange)
         print(f"Satellite {sat_id}: Position = {pos}, Clock = {clk}")
         ref = satellite_position_ref[sat_id]
         ref_pos = ref["pos"]
@@ -277,12 +276,8 @@ def test_compute_satellite_state():
         print(f"diff pos={pos_diff} clk={clk_diff}")
         # Position threshold: 300m (realistic for broadcast ephemeris differences)
         # Clock threshold: 1 microsecond
-        assert clk_diff < 1e-6, (
-            f"Satellite {sat_id}: clock difference {clk_diff:.3e} s exceeds threshold"
-        )
-        assert pos_diff < 2.0, (
-            f"Satellite {sat_id}: position difference {pos_diff:.3f} m exceeds threshold pos={pos} pos_ref={ref_pos}"
-        )
+        assert clk_diff < 1e-6, f"Satellite {sat_id}: clock difference {clk_diff:.3e} s exceeds threshold"
+        assert pos_diff < 2.0, f"Satellite {sat_id}: position difference {pos_diff:.3f} m exceeds threshold pos={pos} pos_ref={ref_pos}"
 
 
 @pytest.fixture
@@ -503,3 +498,15 @@ def test_read_real_nav_week_tgd_iodc():
     assert g10.week == 2422
     assert g10.tgd == pytest.approx(2.328306436539e-9)
     assert g10.iodc == 103.0
+
+
+def test_group_delay_correction_l1_l2():
+    """L1 uses TGD, L2 uses gamma*TGD with gamma=(f_L1/f_L2)^2 (~1.6469)."""
+    eph = GPSEphemeris()
+    eph.tgd = 2.328306436539e-09
+    assert group_delay_correction(eph, "L1") == eph.tgd
+    gamma = (1575.42 / 1227.60) ** 2
+    assert group_delay_correction(eph, "L2") == pytest.approx(gamma * eph.tgd, rel=1e-9)
+    assert gamma == pytest.approx(1.6469, abs=1e-4)
+    with pytest.raises(ValueError):
+        group_delay_correction(eph, "L5")
